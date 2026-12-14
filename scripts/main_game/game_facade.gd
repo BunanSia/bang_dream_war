@@ -7,6 +7,19 @@ var engine: Node # Reference back to core GameEngine
 var ui: MainGameUI
 var current_battle = preload("res://scenes/live_battle_scene.tscn")
 var current_battle_instance
+var shop_scene = preload("res://scenes/furniture_shop.tscn")
+var shop_instance
+var member_panel_scene = preload("res://scenes/member_panel.tscn")
+var member_panel_instance
+var recruit_panel_scene = preload("res://scenes/recruit_panel.tscn")
+var recruit_panel_instance
+var policy_panel_scene = preload("res://scenes/band_policy_panel.tscn")
+var current_policy_instance
+# 預載你的戰前準備場景
+var battle_prep_scene = preload("res://scenes/battle_preparation.tscn")
+var prep_instance
+
+var json
 
 func _init(_engine: Node, _ui: MainGameUI) -> void:
 	engine = _engine
@@ -32,7 +45,8 @@ const AP_COST_TABLE: Dictionary = {
 	"buy_furniture_for_venue": 2,
 	"upgrade_member": 3,
 	"train_member": 2,
-	"start_invasion": 3
+	"start_invasion": 2,
+	"update_band_policy": 3
 }
 
 ## 檢查當前玩家的 AP 是否足夠執行該函數
@@ -47,7 +61,7 @@ func check_action_point(action_name: String) -> bool:
 	if GameStateBang.data.bands[GameStateBang.get_turn_band()].current_action_points >= cost:
 		return true
 		
-	game_log("❌ 行動點數不足！需要 %d 點 AP，目前僅剩 %d 點。" % [cost, GameStateBang.data.bands[GameStateBang.player].current_action_points], "red")
+	game_log("❌ 行動點數不足！需要 %d 點 AP，目前僅剩 %d 點。" % [cost, GameStateBang.data.bands[GameStateBang.get_turn_band()].current_action_points], "red")
 	return false
 
 ## 扣除玩家的行動點數
@@ -55,7 +69,7 @@ func _deduct_action_point(action_name: String) -> void:
 	if AP_COST_TABLE.has(action_name):
 		var cost = AP_COST_TABLE[action_name]
 		var band = GameStateBang.data.bands[GameStateBang.get_turn_band()]
-		band.current_action_points = maxi(0, band.current_action_points - cost)
+		band.consume_action_points(cost)
 		game_log("⚡ 消耗了 %d 點行動點數。剩餘 AP: %d" % [cost, band.current_action_points], "gray")
 
 ## 統一的行動執行管道。會自動檢查 AP，通過後才會扣點並執行目標函數。
@@ -79,11 +93,27 @@ func remove_band_member(band_name: String, member_name: String) -> void:
 		band.remove_member(member_name)
 		game_log("System: Removed %s from %s" % [member_name, band_name], "yellow")
 
-func add_band_member(band_name: String, member_name: String) -> void:
+## 動態將新成員塞入指定樂團（完全抽離硬編碼）
+func add_band_member(band_name: String, member_data: Dictionary) -> bool:
 	var band = find_band(band_name)
-	if band:
-		band.add_member(member_name, "Gt", 40, 25)
-		game_log("System: Added %s from %s" % [member_name, band_name], "yellow")
+	if not band:
+		printerr("Facade Error: Band not found: ", band_name)
+		return false
+		
+	# 1. 從傳入的 Dictionary 中安全地提取數值（若缺少欄位則給予防呆預設值）
+	var m_name = member_data.get("name", "Unknown Member")
+	var m_part = member_data.get("part", "Vocal")
+	var m_perf = member_data.get("perf", 10)
+	var m_stam = member_data.get("stam", 10)
+	
+	# 2. 呼叫 Band 物件內部的核心方法（配合你 Band 類別的參數順序，這裡加上屬性）
+	# 註：如果你的 band.add_member 內部也硬編碼了 max_hp / hp，
+	# 記得確保它們在內部有被正確初始化為 100
+	band.add_member(m_name, m_part, m_perf, m_stam)
+	
+	# 3. 列印黃色系統日誌
+	game_log("System: Added %s (%s) to %s" % [m_name, m_part, band_name], "yellow")
+	return true
 
 func create_and_add_band(band_name: String, member_names: Array) -> void:
 	var ras = Band.new(band_name, [])
@@ -104,6 +134,26 @@ func find_band(target_name: String) -> Band:
 func add_band(b: Band) -> void:
 	GameStateBang.data.bands[b.band_name] = b
 
+## 取得兩個樂團之間的關係狀態
+func get_band_relation(band_a: String, band_b: String) -> String:
+	var band1 = find_band(band_a)
+	var band2 = find_band(band_b)
+	
+	if not band1 or not band2:
+		printerr("Facade Error: Cannot fetch relation. One or both bands not found: ", band_a, ", ", band_b)
+		return "Unknown" # 回傳安全防呆值
+		
+	# 假設你的 Band 物件內部有一個儲存關係的 Dictionary 或 Getter 方法
+	# 例如 band1.relations = { "RAISE A SUILEN": "Ally", "Roselia": "Rival" }
+	# 這裡我們優先從 band_a 的視角去撈出對 band_b 的關係
+	if band1.has_method("get_relation"):
+		return band1.get_relation(band_b)
+	elif band1.get("relations") and band1.relations.has(band_b):
+		return band1.relations[band_b]
+		
+	# 如果資料庫裡還沒有建立任何關係記錄，給予一個預設的初始關係（例如 "Neutral" 或者是空字串）
+	return "Neutral"
+
 func set_band_relations(band_a: String, band_b: String, relationship: String) -> void:
 	var band1 = find_band(band_a)
 	var band2 = find_band(band_b)
@@ -114,8 +164,6 @@ func set_band_relations(band_a: String, band_b: String, relationship: String) ->
 		game_log(">> %s and %s are now %s!" % [band_a, band_b, relationship], "cyan")
 	else:
 		printerr("Facade Error: One or both bands not found: ", band_a, ", ", band_b)
-# Inside GameEventFacade.gd
-# Inside GameEventFacade.gd
 
 func buy_furniture_for_venue(band_name: String, venue_name: String, furniture_data: Dictionary) -> bool:
 	var band = find_band(band_name)
@@ -211,19 +259,43 @@ func discard_member_equipped_item(band_name: String, member_name: String, item_i
 	member.equipped_items.remove_at(item_index)
 	return true
 
-func upgrade_member(band_name: String, member_name: String) -> void:
-	var band = execute_action(find_band, [GameStateBang.player])
+## 🚀 執行團員晉升（指定特定分支路徑）
+func upgrade_member(band_name: String, member_name: String, branch_index: int = 0) -> bool:
+	var band = find_band(band_name)
+	if not band: return false
 	var member = get_member(band_name, member_name)
-	var upgrades_cfg = ConfigManager.load_config_by_path("res://config/upgrades.json").get("promotions", {})
-	var tier_data = upgrades_cfg[member.role]
+	if not member: return false
 	
-	# Deduct costs and adjust member identity fields
-	band.money -= tier_data["cost"]
-	member.role = tier_data["next_tier"]
-	member.base_performance += tier_data["perf_boost"]
+	var branches = _get_promotion_branches(member.part)
+	# 🛡️ 安全防線：防呆索引值越界或根本沒分支
+	if branches.is_empty() or branch_index < 0 or branch_index >= branches.size():
+		return false
+		
+	# 🎯 精準鎖定玩家挑選的那一條技能分支！
+	var chosen_branch = branches[branch_index]
+	
+	var req_lvl = int(chosen_branch.get("level_required", 1))
+	var gold_cost = int(chosen_branch.get("cost", 0))
+	
+	# 🛡️ 硬性指標條件檢查
+	if member.level < req_lvl or band.money < gold_cost:
+		return false
+
+	# 扣款並完成該分支轉職
+	band.money -= gold_cost
+	member.part = chosen_branch.get("next_tier", member.part)
+	member.perf += int(chosen_branch.get("perf_boost", 0))
+	
+	print("🎉 [轉職成功] %s 成功晉升為新的型態: [%s]!" % [member_name, member.part])
+	return true
+
+## 内部工具：撈出該職位當前可選的所有晉升分支陣列
+func _get_promotion_branches(member_part: String) -> Array:
+	var upgrades_cfg = ConfigManager.load_upgrade().get("promotions", {})
+	return upgrades_cfg.get(member_part, []) # 如果找不到（滿級），回傳空陣列 []
 
 func rest_member(band_name: String, member_name: String) -> void:
-	var band = execute_action(find_band, [GameStateBang.player])
+	var band = execute_action(find_band, [GameStateBang.get_turn_band()])
 	
 	# Transaction cost checks: Spend 10 tactical supply points for baseline restructuring
 	if band.supply >= 10:
@@ -258,29 +330,341 @@ func get_member(band_name: String, member_name: String):
 		if member.name == member_name:
 			return member
 	return null
+# ==========================================
+# 通用場景切換核心 (私有輔助函數)
+# ==========================================
 
-func start_invasion(player, target: String) -> void:
-	game_log("--- Select a target to invade ---", "red")
-	GameStateBang.attacker = player
-	GameStateBang.defender = GameStateBang.data.worldMap[target].owner.band_name
-	GameStateBang.current_venue = target
-	engine.remove_child(ui.get_parent().get_parent())
+## 取得當前的大地圖節點
+func _get_main_map() -> Node:
+	return ui.get_parent().get_parent()
+
+## 進入子場景的通用邏輯
+func _enter_sub_scene(instance: Node, log_msg: String, log_color: String = "red") -> void:
+	game_log(log_msg, log_color)
+	engine.remove_child(_get_main_map())
+	engine.add_child(instance)
+
+## 離開子場景並返回大地圖的通用邏輯
+func _exit_sub_scene(instance: Node) -> void:
+	if instance:
+		engine.remove_child(instance)
+		instance.queue_free()
 		
-	# 2. 建立戰鬥場景並加入
-	current_battle_instance = current_battle.instantiate()
-	engine.add_child(current_battle_instance)
-	var attacker_band = GameStateBang.data.bands[GameStateBang.attacker]
-	var defender_band = GameStateBang.data.bands[GameStateBang.defender]
-	var target_venue = GameStateBang.data.worldMap[GameStateBang.current_venue]
-	current_battle_instance.start_interactive_battle(
-		attacker_band, defender_band, target_venue)
+	# 1. 重新掛載大地圖
+	var main_map = _get_main_map()
+	engine.add_child(main_map)
+	
+	# 2. 🔥 核心修正：返回大地圖時，立刻觸發刷新
+	_refresh_main_map_ui(main_map)
 
-func stop_invation():
-# 1. 清除戰鬥畫面
+## 負責對大地圖進行資料與視覺同步
+func _refresh_main_map_ui(main_map: Node) -> void:
+	# 這裡去呼叫你大地圖腳本內部的刷新函數
+	# 假設你的大地圖腳本有一個叫 refresh_venues() 或 update_map() 的方法：
+	engine.refresh_venues()
+	game_log("[系統] 大地圖已重新載入，等待資料同步...", "gray")
+
+func start_invasion(player: String, target: String) -> void:
+	GameStateBang.attacker = player
+	GameStateBang.current_venue = target
+	GameStateBang.defender = GameStateBang.data.worldMap[target].owner.band_name
+	
+	prep_instance = battle_prep_scene.instantiate() as BattlePreparation
+	_enter_sub_scene(prep_instance, "--- Live Battle Preparation ---")
+	
+	# 如果你在 Prep 結尾用的是自訂信號，這裡綁定它即可
+	prep_instance.preparation_completed.connect(on_battle_roster_ready)
+
+## 🎯 核心對接點：一拿到 Facade 封包，立刻無縫加載戰鬥畫面
+func on_battle_roster_ready(packet: Dictionary) -> void:
+	# 1. 如果是從 UI 按下的，先把準備畫面關掉
+	# (注意：如果是雙 AI 觀戰，prep_instance 可能剛生成完就秒拋此函數，交由子場景管理器安全卸載)
+	_exit_sub_scene(prep_instance)
+	
+	# 2. 建立大腦與實例化戰鬥畫面
+	current_battle_instance = current_battle.instantiate()
+	var b_brain = BattleController.new()
+	current_battle_instance.add_child(b_brain)
+	current_battle_instance.controller = b_brain
+	
+	_enter_sub_scene(current_battle_instance, "--- LIVE BATTLE ENGAGED ---")
+
+	
+	current_battle_instance.start_interactive_battle(
+		packet.attacker_band, 
+		packet.defender_band, 
+		packet.target_venue
+	)
+	# 3. 🎯 直接解包（Unpack）字典，優雅對位！
+	b_brain.setup_battle(
+		packet.attacker_band, 
+		packet.defender_band, 
+		packet.target_venue, 
+		packet.attacker_team, 
+		packet.defender_team
+	)
+
+func stop_invation() -> void:
+	# 戰鬥結束或撤退時，子場景管理器會精準拔掉 current_battle_instance，完全不污染大地圖
 	if current_battle_instance:
-		engine.remove_child(current_battle_instance)
-		current_battle_instance.queue_free()
+		_exit_sub_scene(current_battle_instance)
 		current_battle_instance = null
-	# 2. 把當初活得好好的大地圖原封不動掛載回來！
-	engine.add_child(ui.get_parent().get_parent())
 	battle_resolved.emit()
+func start_shopping() -> void:
+	shop_instance = shop_scene.instantiate()
+	shop_instance.done_shopping.connect(stop_shopping)
+	_enter_sub_scene(shop_instance, "--- Shopping ---")
+
+func stop_shopping() -> void:
+	_exit_sub_scene(shop_instance)
+	shop_instance = null
+
+func start_managing() -> void:
+	member_panel_instance = member_panel_scene.instantiate() # 註：注意拼字若是 instantiate 記得改回
+	member_panel_instance.done_managing.connect(stop_managing)
+	_enter_sub_scene(member_panel_instance, "--- Start managing ---")
+
+func stop_managing() -> void:
+	_exit_sub_scene(member_panel_instance)
+	member_panel_instance = null
+
+func start_recruit() -> void:
+	recruit_panel_instance = recruit_panel_scene.instantiate() # 註：注意拼字若是 instantiate 記得改回
+	recruit_panel_instance.done_recruitment.connect(stop_recruit)
+	_enter_sub_scene(recruit_panel_instance, "--- Start managing ---")
+
+func stop_recruit() -> void:
+	_exit_sub_scene(recruit_panel_instance)
+	recruit_panel_instance = null
+
+## 開啟設定樂團方針畫面
+func start_setting_policy() -> void:
+	current_policy_instance = policy_panel_scene.instantiate()
+	
+	# 監聽方針面板送出的「完成」訊號，並轉向接回停止函數
+	current_policy_instance.policy_confirmed.connect(stop_setting_policy)
+	
+	# 呼叫你全域的進入次級場景管理
+	_enter_sub_scene(current_policy_instance, "--- Band Policy Setup ---")
+
+## 關閉設定樂團方針畫面，返回大地圖
+func stop_setting_policy() -> void:
+	if current_policy_instance:
+		_exit_sub_scene(current_policy_instance)
+		current_policy_instance = null
+
+## 計算樂團在特定場地下的總戰力強度值
+## 計算樂團在特定場地下的真實總戰力強度值（結合真實 JSON 資料庫）
+func get_band_strength_for_venue(band_id: String, venue_id: String) -> int:
+	var band = GameStateBang.data.bands[band_id]
+	var venue_database = GameStateBang.venue_database
+	var counter_matrix = GameStateBang.counter_matrix
+
+	# 1. 第一道安全防線：確保樂團與大地圖節點存在
+	if not band or not GameStateBang.data.has("worldMap") or not GameStateBang.data.worldMap.has(venue_id):
+		printerr("Strength Calc Error: Invalid Band ID or Venue Node: ", band_id, " / ", venue_id)
+		return 0
+		
+	# 取得該場地實例的基礎資訊（包含名字、地點與我們剛加的 type）
+	var venue_instance = GameStateBang.data.worldMap[venue_id]
+	var venue_type = venue_instance.get("type")
+	
+	# 2. 第二道安全防線：驗證 venue_database 是否有對應這個類型的設定檔
+	if not venue_database or not venue_database.has(venue_type):
+		printerr("Strength Calc Error: Missing profile in venue_database for type: ", venue_type, " (Venue: ", venue_id, ")")
+		return 0
+		
+	# 3. 順利提取該場地類型的真實 JSON 數據修正檔
+	var venue_template_data = venue_database[venue_type]
+	var venue_mods = venue_template_data.get("modifiers", {})
+	var total_strength: float = 0.0
+	
+	for member in band.members:
+		var member_part = member.part  # 例如 "Vocal", "Guitar", "Bass", "Keyboard", "Drums"
+		
+		# ---- 📌 A. 攻擊表現 (Perf) 計算 ----
+		var a_perf = member.get("perf")
+		
+		# 提取場地對該樂器編組的效能修正 (預設 0.0)與限流乘數 (預設 1.0)
+		var env_perf_mod = venue_mods.get("perf_bonus", {}).get(member_part, 0.0)
+		var throttle_multiplier = _get_venue_throttle_multiplier(member_part,venue_mods)
+	
+		# 計算樂器相剋相乘矩陣 (Matrix Modifier) 的環境期望值：
+		# 因為是戰前估算，畫面上沒有特定的單一防守者，
+		# 故我們跑遍相剋矩陣中所有可能面對的樂器，取其「平均加成」作為該職位在環境中的生存優勢。
+		var matrix_mod: float = 0.0
+		if counter_matrix and counter_matrix.has(member_part):
+			var counter_targets: Dictionary = counter_matrix[member_part] # 取得如 {"Guitar": 0.1, "Vocal": -0.1}
+			if not counter_targets.is_empty():
+				var sum: float = 0.0
+				for target in counter_targets:
+					sum += counter_targets[target]
+				matrix_mod = sum / counter_targets.size() # 取平均期望值值
+		
+		var final_perf = (a_perf * (1.0 + matrix_mod + env_perf_mod)) * throttle_multiplier
+		
+		# ---- 📌 B. 防禦耐力 (Stam) 計算 ----
+		var d_stam = member.get("stam")
+		var env_stam_mod = venue_mods.get("stam_nerf", {}).get(member_part, 0.0)
+		
+		var final_stam = d_stam * (1.0 + env_stam_mod)
+		
+		# ---- 📌 C. 生存健康度 (HP 權重) ----
+		# 考慮到非滿血團員的戰力衰減
+		var hp_ratio = float(member.hp) / float(maxi(1, member.max_hp))
+		
+		# ---- 📌 D. 核心公式權重結算 ----
+		# 比照戰鬥傷害公式：Perf 造成的基礎傷害除以 2，Stam 減免除以 4
+		# 輸出對戰局影響比重較高，因此給予對應的權重乘數，並乘以殘餘 HP
+		var member_score = (final_perf * 0.5) + (final_stam * 0.25 * hp_ratio)
+		
+		total_strength += member_score
+		
+	return roundi(total_strength)
+
+# ==========================================
+# 輔助工具：模擬戰鬥腳本中的場地修正行為
+# (如果你的這些函數寫在 BattleUI.gd，記得複製一份或改成全域調用)
+# ==========================================
+
+func _get_venue_perf_modifier(part: String, venue_mods: Dictionary) -> float:
+	# 假設你的 venue_mods 結構為 { "perf_buff": { "Guitar": 0.2, "Bass": -0.1 } }
+	return venue_mods.get("perf_bonus", {}).get(part, 0.0)
+
+func _get_venue_throttle_multiplier(part: String, venue_mods: Dictionary) -> float:
+	# 假設你的 venue_mods 結構為 { "throttle": { "Vocal": 0.5 } }，預設是不限流的 1.0
+	var throttle = venue_mods.get("vocal_throttle", false)
+	var throttle_multiplier = 0.65 if throttle else 1.0
+	return throttle_multiplier
+
+## 更新樂團的戰略目標與組織類型
+func update_band_policy(band_id: String, new_goal: String, new_type: String) -> void:
+	var band = find_band(band_id)
+	if not band:
+		printerr("Facade Error: Cannot update policy. Band not found: ", band_id)
+		return
+		
+	# 直接動態覆寫字串屬性
+	band.goal = new_goal
+	band.type = new_type
+	
+	# 發布爽快的成就日誌
+	game_log("🎯 樂團方針確立！新目標：[%s] | 組織定位：[%s]" % [new_goal, new_type], "magenta")
+
+# ==========================================
+# 在 GameEventFacade.gd 中新增以下內容
+# ==========================================
+
+## 核心功能：將當前 GameStateBang 的所有狀態與物件序列化並寫入 user://save.json
+func save_game_session() -> void:
+	game_log("💾 System: 正在儲存遊戲進度...", "yellow")
+	
+	# 1. 建立頂層的存檔字典，先塞入 10 項全域核心回合變數
+	var save_data := {
+		"turn": GameStateBang.turn,
+		"current_band": GameStateBang.current_band,
+		"attacker": GameStateBang.attacker,
+		"defender": GameStateBang.defender,
+		"current_venue": GameStateBang.current_venue,
+		"turn_band": GameStateBang.turn_band,
+		"is_running": GameStateBang.is_running,
+		"plot_mode": GameStateBang.plot_mode,
+		"current_selected_member_name": GameStateBang.current_selected_member_name,
+		"player": GameStateBang.player,
+		
+		# 順便把自由成員招募市場的最新狀態也存下來
+		"free_member_pool": GameStateBang.free_member_pool,
+		
+		# 預留的三大核心資料容器掛載點
+		"bands": {},
+		"worldMap": {},
+		"eventPool": []
+	}
+	
+	# 2. 序列化所有樂團與團員 (Bands & Members)
+	for b_name in GameStateBang.data.bands:
+		var band_obj = GameStateBang.data.bands[b_name]
+		save_data["bands"][b_name] = _serialize_band(band_obj)
+		
+	# 3. 序列化所有大地圖場地與家具 (Venues & Furnitures)
+	for v_name in GameStateBang.data.worldMap:
+		var venue_obj = GameStateBang.data.worldMap[v_name]
+		save_data["worldMap"][v_name] = _serialize_venue(venue_obj)
+		
+	# 4. 序列化隨機事件池 (Event Pool)
+	for event_obj in GameStateBang.data.eventPool:
+		# 假設你的 Event 物件內部有寫好的 to_dict() 或 serialize() 方法
+		if event_obj.has_method("to_dict"):
+			save_data["eventPool"].append(event_obj.to_dict())
+			
+	# 5. 實體寫入檔案系統 (user:// 安全防線)
+	var save_path = "res://data/save.json"
+	var file = FileAccess.open(save_path, FileAccess.WRITE)
+	if file:
+		var json_string = JSON.stringify(save_data, "\t") # 使用 tab 縮排，讓產出的 json 美觀好 debug
+		file.store_string(json_string)
+		file.close()
+		game_log("✨ System: 存檔成功！已寫入 user://save.json", "green")
+	else:
+		printerr("❌ Facade Error: 無法寫入存檔檔案！錯誤碼: ", FileAccess.get_open_error())
+		game_log("❌ System: 存檔失敗，檔案系統寫入異常。", "red")
+
+## 輔助工具：將 Band 物件及其底下的 Member 物件序列化為 Dictionary
+func _serialize_band(band: Object) -> Dictionary:
+	var serialized_members := []
+	
+	# 走訪並拆解樂團裡的每一位成員
+	for m in band.members:
+		var m_dict = {
+			"name": m.name,
+			"part": m.part,
+			"perf": m.perf,
+			"stam": m.stam,
+			"hp": m.hp,
+			"max_hp": m.max_hp,
+			"xp": m.xp
+		}
+		serialized_members.append(m_dict)
+		
+	# 建立並回傳樂團的純文字字典
+	return {
+		"name": band.band_name,
+		"money": band.money,
+		"supply": band.supply,
+		"goal": band.goal, # 包含你剛寫好的方針！
+		"type": band.type, # 包含你剛寫好的方針！
+		"relations": band.relations.duplicate(),
+		"members": serialized_members
+	}
+
+
+## 輔助工具：將 Venue 場地物件序列化為 Dictionary
+func _serialize_venue(venue: Object) -> Dictionary:
+	# 處理擁有權：存檔時只需要記錄主人的「名字字串」即可，讀檔時再動態還原指標
+	var owner_name = ""
+	if venue.owner and "band_name" in venue.owner:
+		owner_name = venue.owner.band_name
+		
+	return {
+		"name": venue.name,
+		"location": venue.city,
+		"type": venue.type,
+		"owner": owner_name,
+		"installed_furniture": venue.get("installed_furniture").duplicate() # 存下海報牆、音響等家具狀態！
+	}
+
+## Both the player and AI must own a venue bordering the target.
+func can_attack_venue(target_venue_name: String, attacker_id: String = GameStateBang.player) -> bool:
+	var target = GameStateBang.data.worldMap.get(target_venue_name)
+	var target_idx: int = GameStateBang.venue_indices.get(target_venue_name, -1)
+	if target_idx < 0 or not target or not target.owner or target.owner.band_name == attacker_id:
+		return false
+
+	for venue_name in GameStateBang.data.worldMap:
+		var owner = GameStateBang.data.worldMap[venue_name].owner
+		if not owner or owner.band_name != attacker_id:
+			continue
+		var source_idx: int = GameStateBang.venue_indices.get(venue_name, -1)
+		if source_idx >= 0 and GameStateBang.adjacency_matrix[source_idx][target_idx] == 1:
+			return true
+	return false

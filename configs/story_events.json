@@ -31,6 +31,7 @@
 	"type": "symphony_hall",
 	"edges": [
 	  "CiRCLE",
+	  "Toyosato Elementary School",
 	  "7th!",
       "RiNG"
 	]
@@ -64,6 +65,7 @@
 	"type": "symphony_hall",
 	"edges": [
 	  "CiRCLE",
+	  "Toyosato Elementary School",
 	  "Dub",
 	  "KID BOX",
       "Edogawa Riverside Stage"
@@ -86,6 +88,7 @@
 	"type": "live_house_basement",
 	"edges": [
 	  "CiRCLE",
+	  "Toyosato Elementary School",
       "Galaxy"
 	]
   },
@@ -105,6 +108,7 @@
 	"type": "open_air_festival",
 	"edges": [
 	  "CiRCLE",
+	  "Toyosato Elementary School",
       "Space"
 	]
   },

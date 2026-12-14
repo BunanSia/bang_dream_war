@@ -106,21 +106,18 @@ text = "Rest"
 layout_mode = 2
 metadata/_tab_index = 2
 
-[node name="InfoLabel" type="RichTextLabel" parent="LeftColumn/UpgradePanel" unique_id=277982876]
+[node name="Scroll" type="ScrollContainer" parent="LeftColumn/UpgradePanel"]
 layout_mode = 0
 offset_left = 10.0
 offset_top = 80.0
-offset_right = 50.0
-offset_bottom = 120.0
-bbcode_enabled = true
+offset_right = 570.0
+offset_bottom = 370.0
+horizontal_scroll_mode = 0
 
-[node name="UpgradeButton" type="Button" parent="LeftColumn/UpgradePanel" unique_id=934429487]
-layout_mode = 0
-offset_left = 10.0
-offset_top = 200.0
-offset_right = 18.0
-offset_bottom = 208.0
-text = "Upgrade"
+[node name="Branches" type="VBoxContainer" parent="LeftColumn/UpgradePanel/Scroll"]
+layout_mode = 2
+size_flags_horizontal = 3
+theme_override_constants/separation = 10
 
 [node name="DetailedInfoPanel" type="Control" parent="LeftColumn" unique_id=912706991]
 visible = false

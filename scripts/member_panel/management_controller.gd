@@ -57,11 +57,13 @@ func get_rest_data() -> Dictionary:
 func get_upgrade_data() -> Dictionary:
 	if not selected_member: return { "max_tier_reached": true, "branches": [] }
 	
-	var branches = Global.event_facade.execute_action(Global.event_facade._get_promotion_branches, [selected_member.part])
+	var branches = Global.event_facade._get_promotion_branches(selected_member.part)
 	if branches.is_empty():
 		return { "max_tier_reached": true, "branches": [] }
 		
 	var member_lvl = int(selected_member.get("level"))
+	var ap_cost: int = GameEventFacade.AP_COST_TABLE["upgrade_member"]
+	var current_ap: int = current_band.current_action_points
 	var processed_branches = []
 	
 	# 遍歷所有分支，為 UI 計算各別的解鎖狀態
@@ -74,12 +76,14 @@ func get_upgrade_data() -> Dictionary:
 			"req_level": req_lvl,
 			"cost": gold_cost,
 			"perf_boost": int(branch.get("perf_boost", 0)),
-			"can_upgrade": (member_lvl >= req_lvl) and (current_band.money >= gold_cost)
+			"can_upgrade": (member_lvl >= req_lvl) and (current_band.money >= gold_cost) and current_ap >= ap_cost
 		})
 		
 	return {
 		"max_tier_reached": false,
 		"current_level": member_lvl,
+		"current_ap": current_ap,
+		"ap_cost": ap_cost,
 		"current_money": current_band.money,
 		"branches": processed_branches # 💡 丟出所有分支資料供 UI 生成多個按鈕
 	}
@@ -93,10 +97,16 @@ func rest_current_member() -> void:
 	Global.event_facade.execute_action(Global.event_facade.rest_member, [GameStateBang.player, selected_member.name])
 	data_refreshed.emit()
 
-func upgrade_current_member() -> void:
-	if not selected_member: return
-	Global.event_facade.execute_action(Global.event_facade.upgrade_member, [GameStateBang.player, selected_member.name])
-	Global.event_facade.execute_action(Global.event_facade.ui.game_log, ["⚡ EVOLUTION: %s has evolved!", "purple"])
+func upgrade_current_member(branch_index: int) -> void:
+	if not selected_member or not is_player_band() or GameStateBang.get_turn_band() != current_band_id:
+		return
+	var branches: Array = get_upgrade_data().branches
+	if branch_index < 0 or branch_index >= branches.size() or not branches[branch_index].can_upgrade:
+		data_refreshed.emit()
+		return
+	var facade = Global.event_facade
+	if facade.execute_action(facade.upgrade_member, [current_band_id, selected_member.name, branch_index]):
+		facade.game_log("⚡ %s → %s" % [selected_member.name, selected_member.part], "purple")
 	data_refreshed.emit()
 
 func train_current_member() -> void:

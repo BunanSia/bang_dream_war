@@ -95,7 +95,7 @@ func _evaluate_best_action(band: Band) -> Dictionary:
 			var venue = GameStateBang.data.worldMap[venue_name]
 			
 			# 1. 基本過濾：如果這個 LiveHouse 本來就是我的，或者它目前沒有任何人佔領，跳過
-			if venue.owner == band or not venue.owner:
+			if not facade.can_attack_venue(venue_name, band_name):
 				continue
 				
 			var opponent_band = venue.owner

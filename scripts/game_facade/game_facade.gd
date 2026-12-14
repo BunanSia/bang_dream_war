@@ -260,15 +260,16 @@ func discard_member_equipped_item(band_name: String, member_name: String, item_i
 	return true
 
 ## 🚀 執行團員晉升（指定特定分支路徑）
-func upgrade_member(band_name: String, member_name: String, branch_index: int = 0) -> void:
-	var band = execute_action(find_band, [band_name])
+func upgrade_member(band_name: String, member_name: String, branch_index: int = 0) -> bool:
+	var band = find_band(band_name)
+	if not band: return false
 	var member = get_member(band_name, member_name)
-	if not band or not member: return
+	if not member: return false
 	
 	var branches = _get_promotion_branches(member.part)
 	# 🛡️ 安全防線：防呆索引值越界或根本沒分支
 	if branches.is_empty() or branch_index < 0 or branch_index >= branches.size():
-		return 
+		return false
 		
 	# 🎯 精準鎖定玩家挑選的那一條技能分支！
 	var chosen_branch = branches[branch_index]
@@ -277,15 +278,16 @@ func upgrade_member(band_name: String, member_name: String, branch_index: int = 
 	var gold_cost = int(chosen_branch.get("cost", 0))
 	
 	# 🛡️ 硬性指標條件檢查
-	if int(member.get("level", 1)) < req_lvl or band.money < gold_cost:
-		return
+	if member.level < req_lvl or band.money < gold_cost:
+		return false
 
 	# 扣款並完成該分支轉職
 	band.money -= gold_cost
 	member.part = chosen_branch.get("next_tier", member.part)
-	member.base_performance += int(chosen_branch.get("perf_boost", 0))
+	member.perf += int(chosen_branch.get("perf_boost", 0))
 	
 	print("🎉 [轉職成功] %s 成功晉升為新的型態: [%s]!" % [member_name, member.part])
+	return true
 
 ## 内部工具：撈出該職位當前可選的所有晉升分支陣列
 func _get_promotion_branches(member_part: String) -> Array:
@@ -651,36 +653,18 @@ func _serialize_venue(venue: Object) -> Dictionary:
 		"installed_furniture": venue.get("installed_furniture").duplicate() # 存下海報牆、音響等家具狀態！
 	}
 
-## 驗證玩家當前是否能向目標場地發動進攻
-func can_attack_venue(target_venue_name: String) -> bool:
-	var player_band_id = GameStateBang.player
-	var player_band = GameStateBang.data.bands[player_band_id]
-	
-	# 1. 安全防線：如果目標場地根本不存在，或者主人已經是玩家自己，不能打
-	var target_venue_obj = GameStateBang.data.worldMap.get(target_venue_name)
-	if not target_venue_obj: return false
-	if target_venue_obj.owner == player_band: return false
-	
-	# 2. 獲取目標場地在矩陣中的 Index
-	if not GameStateBang.venue_indices.has(target_venue_name):
-		push_error("Matrix Error: Venue name not found in index registry: " + target_venue_name)
+## Both the player and AI must own a venue bordering the target.
+func can_attack_venue(target_venue_name: String, attacker_id: String = GameStateBang.player) -> bool:
+	var target = GameStateBang.data.worldMap.get(target_venue_name)
+	var target_idx: int = GameStateBang.venue_indices.get(target_venue_name, -1)
+	if target_idx < 0 or not target or not target.owner or target.owner.band_name == attacker_id:
 		return false
-	var target_idx: int = GameStateBang.venue_indices[target_venue_name]
-	
-	# 3. 🎯 核心掃描：遍歷地圖上所有場地，找出「屬於玩家」且「與目標相鄰」的跳板
-	for v_name in GameStateBang.data.worldMap:
-		var my_venue = GameStateBang.data.worldMap[v_name]
-		
-		# 如果這個場地是玩家的，我們就拿它當潛在的「進攻發起點」
-		if my_venue.owner == player_band:
-			var my_idx: int = GameStateBang.venue_indices.get(v_name, -1)
-			if my_idx == -1: continue
-			
-			# 🔍 查表：從鄰接矩陣看【我的場地索引】與【目標場地索引】有沒有接通
-			if GameStateBang.adjacency_matrix[my_idx][target_idx] == 1:
-				print("⚔️ [Strategy] 進攻線確立！可從 %s 進攻 %s" % [v_name, target_venue_name])
-				return true # 只要找到任意一個場地有連線，立刻放行！
-				
-	# 遍歷完所有領地，發現沒有任何一塊地跟目標挨著
-	print("❌ [Strategy] 無法進攻 %s：該場地與你目前的勢力範圍不相鄰！" % target_venue_name)
+
+	for venue_name in GameStateBang.data.worldMap:
+		var owner = GameStateBang.data.worldMap[venue_name].owner
+		if not owner or owner.band_name != attacker_id:
+			continue
+		var source_idx: int = GameStateBang.venue_indices.get(venue_name, -1)
+		if source_idx >= 0 and GameStateBang.adjacency_matrix[source_idx][target_idx] == 1:
+			return true
 	return false

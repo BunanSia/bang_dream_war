@@ -25,7 +25,7 @@ signal done_managing
 # 動作功能按鈕節點 (Action Buttons)
 # ==========================================
 @onready var rest_button: Button = $LeftColumn/RestPanel/RestButton
-@onready var upgrade_button: Button = $LeftColumn/UpgradePanel/UpgradeButton
+@onready var branch_list: VBoxContainer = $LeftColumn/UpgradePanel/Scroll/Branches
 @onready var train_button: Button = $LeftColumn/TrainPanel/TrainButton
 @onready var layoff_button: Button = $LeftColumn/OthersPanel/LayoffButton
 @onready var equip_buy_btn: Button = $LeftColumn/EquipPanel/BuyButton
@@ -60,7 +60,7 @@ func _ready() -> void:
 	controller.data_refreshed.connect(_on_controller_data_refreshed)
 
 	rest_button.pressed.connect(_on_rest_button_pressed)
-	upgrade_button.pressed.connect(_on_upgrade_button_pressed)
+
 	train_button.pressed.connect(_on_train_button_pressed_ui)
 	layoff_button.pressed.connect(_on_layoff_button_pressed)
 	equip_buy_btn.pressed.connect(_on_buy_equipment_button_pressed)
@@ -138,21 +138,28 @@ func _render_details_view() -> void:
 
 func _render_upgrade_view() -> void:
 	panel_upgrade.visible = true
+	for child in branch_list.get_children():
+		branch_list.remove_child(child)
+		child.queue_free()
+
 	var data = controller.get_upgrade_data()
-	
+	var summary := Label.new()
+	summary.add_theme_color_override("font_color", Color.BLACK)
+	branch_list.add_child(summary)
 	if data.max_tier_reached:
-		$LeftColumn/UpgradePanel/InfoLabel.text = "[color=black]該成員已達到最高職業限界... (Max Tier Reached.)[/color]"
-		$LeftColumn/UpgradePanel/UpgradeButton.disabled = true
+		summary.text = "已達最高職階 (Max Tier Reached)"
 		return
-		
-	var text = "[color=black]"
-	text += "可晉升至 (Promotion Target): [b]%s[/b]\n" % data.next_title
-	text += "等級需求 (Level Req): %d / [color=yellow]%d\n" % [data.current_level, data.req_level]
-	text += "資金花費 (Cost): $%d (擁有: $%d)\n" % [data.cost, data.current_money]
-	text += "[/color]"
-	
-	$LeftColumn/UpgradePanel/InfoLabel.text = text
-	$LeftColumn/UpgradePanel/UpgradeButton.disabled = not data.can_upgrade
+
+	summary.text = "等級 Lv. %d    資金 $%d    AP %d" % [
+		data.current_level, data.current_money, data.current_ap]
+	for index in range(data.branches.size()):
+		var branch: Dictionary = data.branches[index]
+		var button := Button.new()
+		button.text = "%s\n需求 Lv. %d    費用 $%d    演奏 Perf +%d    AP %d" % [
+			branch.next_title, branch.req_level, branch.cost, branch.perf_boost, data.ap_cost]
+		button.disabled = not branch.can_upgrade
+		button.pressed.connect(controller.upgrade_current_member.bind(index))
+		branch_list.add_child(button)
 
 func _render_others_view() -> void:
 	panel_others.visible = true
@@ -184,7 +191,7 @@ func _on_tree_item_clicked() -> void:
 
 # 點擊面板功能按鈕，直接派發命令給大腦
 func _on_rest_button_pressed() -> void: controller.rest_current_member()
-func _on_upgrade_button_pressed() -> void: controller.upgrade_current_member()
+
 func _on_train_button_pressed_ui() -> void: controller.train_current_member() # 對應原 train 鈕
 func _on_layoff_button_pressed() -> void: controller.layoff_current_member()
 func _on_buy_equipment_button_pressed() -> void: controller.buy_equipment_for_member()
